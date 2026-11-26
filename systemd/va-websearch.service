@@ -1,0 +1,13 @@
+[Unit]
+Description=Voice assistant: web search tool (MCP on :8765, Tavily)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/voice-assistant-jetson-pi
+EnvironmentFile=%h/voice-assistant-jetson-pi/.env
+ExecStart=%h/voice-assistant-jetson-pi/.venv/bin/python services/web_search_mcp.py --port 8765
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

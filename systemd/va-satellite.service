@@ -1,0 +1,22 @@
+[Unit]
+Description=Voice assistant: satellite (wake word, mic, speaker; ESPHome API on :6053)
+After=network-online.target pulseaudio.service
+Wants=pulseaudio.service
+
+[Service]
+WorkingDirectory=%h/voice-assistant-jetson-pi
+EnvironmentFile=%h/voice-assistant-jetson-pi/.env
+Environment=PYTHONPATH=%h/voice-assistant-jetson-pi/vendor/linux-voice-assistant
+# Bring the Bluetooth speaker back if it is on; carry on without it otherwise.
+ExecStartPre=-/bin/sh -c '[ -z "$BT_SPEAKER_MAC" ] || bluetoothctl --timeout 10 connect "$BT_SPEAKER_MAC"'
+ExecStart=%h/voice-assistant-jetson-pi/.venv-satellite/bin/python -m linux_voice_assistant \
+    --name "Jetson Voice" \
+    --audio-input-device "PCM2912A Audio Codec Mono" \
+    --audio-output-device pulse \
+    --wake-model okay_nabu \
+    --preferences-file %h/voice-assistant-jetson-pi/state/preferences.json
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

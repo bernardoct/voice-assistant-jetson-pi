@@ -1,0 +1,13 @@
+[Unit]
+Description=Voice assistant: command router (deterministic triage in front of the LLM, :8080)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/voice-assistant-jetson-pi
+EnvironmentFile=%h/voice-assistant-jetson-pi/.env
+ExecStart=%h/voice-assistant-jetson-pi/.venv/bin/python services/router.py --port 8080 --llm-url http://127.0.0.1:8090
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

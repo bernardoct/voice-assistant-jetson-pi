@@ -1,0 +1,102 @@
+# Jetson voice assistant for Home Assistant
+
+A local voice assistant running on a Jetson Orin Nano Super (8 GB). The Jetson
+is a Home Assistant voice satellite and also hosts the speech and language
+models; Home Assistant orchestrates the pipeline.
+
+```
+mic -> wake word -> Home Assistant Assist pipeline -> Bluetooth speaker
+        (Jetson)      |            |             |
+                     STT      command router    TTS
+                   (Jetson)     (Jetson)      (Jetson)
+                                   |
+                 1. direct match -> device switched, nothing spoken
+                 2. Home Assistant's built-in matcher
+                 3. local LLM (with device and web search tools)
+```
+
+## Services
+
+All run as systemd user services (`systemctl --user status 'va-*'`).
+
+| Unit | What | Port | Runs on |
+|---|---|---|---|
+| `va-satellite` | [linux-voice-assistant](https://github.com/OHF-Voice/linux-voice-assistant): wake word ("Okay Nabu"), mic, speaker | 6053 (ESPHome API) | CPU |
+| `va-stt` | `services/stt_server.py`: Parakeet TDT 0.6B v2 (int8) over Wyoming | 10300 | CPU |
+| `va-tts` | Piper `en_US-lessac-medium` over Wyoming | 10200 | CPU |
+| `va-router` | `services/router.py`: deterministic triage in front of the LLM | 8080 (OpenAI API, key required) | CPU |
+| `va-llm` | llama.cpp `llama-server` with Qwen3.5-4B Q4_K_M | 8090 (localhost only) | GPU |
+| `va-websearch` | `services/web_search_mcp.py`: `web_search` tool backed by Tavily | 8765 (`/mcp`) | CPU |
+
+The GPU is reserved for the LLM. Parakeet on CUDA was measured at 123 ms versus
+350 ms on CPU for a 3 s clip, but it costs 2.4-4 GB of the memory the LLM needs.
+
+## How an utterance is handled
+
+Home Assistant's llama.cpp integration points at the router, not at the LLM.
+For each new utterance the router stops at the first stage that handles it:
+
+1. **Direct** (`services/commands.py`, about 0.1 s). On/off, toggle and
+   brightness commands are parsed with a fixed grammar and the spoken name is
+   matched to an entity: exact name or alias, then with "light"/"lamp"
+   interchangeable or dropped, then a distinctive part of one name, then a
+   close misspelling that is clearly ahead of every other entity. The device is
+   switched through Home Assistant's API and the reply is empty, so nothing is
+   spoken (the satellite plays its short end-of-pipeline sound). Anything
+   ambiguous is passed on rather than guessed.
+2. **Built-in** (about 0.05 s). Home Assistant's own sentence matcher: media,
+   lists, state questions, time. Device actions are silent; answers are spoken.
+3. **LLM** (seconds). Everything else, with Home Assistant's device tools and
+   the `web_search` tool.
+
+Only entities exposed to Assist are ever matched. "The lights" with no room
+means the satellite device's area in Home Assistant, if it has one.
+
+To see how a phrase would be read, without doing anything:
+
+```sh
+set -a; . ./.env; set +a
+.venv/bin/python services/router.py --explain "turn off the kitchen lights"
+```
+
+`journalctl`-style history of real requests, with stage and timing:
+`systemctl --user status va-router -n 30`.
+
+## Home Assistant side
+
+Integrations pointing at the Jetson: Wyoming (x2), ESPHome (`Jetson Voice`),
+llama.cpp (`Qwen3.5 4b` agent at the router's address, with the Device control
+and web-search tool sets) and Model Context Protocol (`web-search`). The
+`Jetson Voice` pipeline ties them together; "prefer handling commands locally"
+is off there because the router does that job. The agent's prompt is kept in
+`config/assistant_prompt.txt`.
+
+## Setup
+
+```sh
+sudo bash scripts/setup-system.sh   # once: Bluetooth audio, audio libs, lingering
+cp .env.example .env                # fill in keys
+bash scripts/install-services.sh    # install, enable and start the units
+```
+
+Not in git: `.env`, `models/`, `vendor/` (the linux-voice-assistant clone),
+`state/` and the three virtualenvs (`.venv` for STT and web search, `.venv-tts`,
+`.venv-satellite`). `va-llm` uses the llama.cpp build in `~/embedding/llama.cpp`.
+
+## Testing
+
+```sh
+.venv/bin/python -m pytest tests                                    # parser and matcher
+.venv/bin/python scripts/ask.py "what is the capital of Australia"  # through Home Assistant
+```
+
+`ask.py` sends typed text through the real pipeline, so commands do act on
+devices.
+
+## Notes
+
+- `--load-mode dio` on `llama-server` is required: without it the model sits in
+  the page cache and the CUDA allocation fails.
+- Memory is tight with everything loaded (under 1 GB free). Do not start other
+  GPU services alongside.
+- Ports 10200, 10300, 6053 and 8765 are unauthenticated on the LAN.

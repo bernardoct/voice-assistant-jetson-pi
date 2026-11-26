@@ -1,0 +1,14 @@
+[Unit]
+Description=Voice assistant: text-to-speech (Piper, Wyoming on :10200)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/voice-assistant-jetson-pi
+ExecStart=%h/voice-assistant-jetson-pi/.venv-tts/bin/python -m wyoming_piper \
+    --voice en_US-lessac-medium --data-dir models/piper --download-dir models/piper \
+    --uri tcp://0.0.0.0:10200
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

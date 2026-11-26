@@ -8,6 +8,7 @@ handles it:
   1. direct   - commands.py parses it and matches the device by name; the
                 device is switched through Home Assistant's API and the reply
                 is empty, so nothing is spoken.
+     sensor   - a room's temperature and/or humidity, read from its sensors.
   2. builtin  - Home Assistant's own sentence matcher (media, lists, state
                 questions, ...). Successful device actions are also silent.
   3. llm      - everything else is forwarded unchanged to llama-server.
@@ -35,7 +36,16 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from commands import BRIGHTNESS_STEP_PCT, Entity, Resolution, parse, resolve
+from commands import (
+    BRIGHTNESS_STEP_PCT,
+    Entity,
+    Resolution,
+    describe_reading,
+    parse,
+    parse_reading,
+    resolve,
+    sensors_for,
+)
 
 _LOGGER = logging.getLogger("router")
 
@@ -101,7 +111,15 @@ class Home:
                 # MediaPlayerEntityFeature.TURN_ON | TURN_OFF; a Sonos has neither.
                 can_switch = bool(state["attributes"].get("supported_features", 0) & (128 | 256))
             entities.append(
-                Entity(entity_id, name, areas.get(area_id), aliases, state["state"] != "unavailable", can_switch)
+                Entity(
+                    entity_id,
+                    name,
+                    areas.get(area_id),
+                    aliases,
+                    state["state"] != "unavailable",
+                    can_switch,
+                    state["attributes"].get("device_class"),
+                )
             )
 
         satellite = next(
@@ -200,6 +218,31 @@ class Router:
             return f"{_names(unavailable)} {verb} unavailable.", detail + f" unavailable {len(unavailable)}"
         return "", detail
 
+    # ---- stage 1b: room readings -------------------------------------------
+
+    async def _read(self, entity: Entity) -> float | None:
+        """A sensor's value right now; the cached snapshot may be a minute old."""
+        try:
+            response = await self.ha.get(f"/api/states/{entity.entity_id}")
+            response.raise_for_status()
+            return float(response.json()["state"])
+        except (httpx.HTTPError, KeyError, ValueError):
+            return None  # unreachable, or "unknown" / "unavailable"
+
+    async def try_reading(self, text: str) -> tuple[str, str] | None:
+        if not self.home.loaded:
+            return None
+        query = parse_reading(text, self.home.areas)
+        area = query and (query.area or self.home.default_area)
+        if not area:
+            return None
+        values: dict[str, float | None] = {}
+        for measure, sensors in sensors_for(query, area, self.home.entities).items():
+            readings = [v for v in await asyncio.gather(*map(self._read, sensors)) if v is not None]
+            values[measure] = sum(readings) / len(readings) if readings else None
+        detail = f"{area}: " + ", ".join(f"{m}={'none' if v is None else round(v, 1)}" for m, v in values.items())
+        return describe_reading(area, values), detail
+
     # ---- stage 2: Home Assistant's built-in agent --------------------------
 
     async def try_builtin(self, text: str) -> tuple[str, str] | None:
@@ -242,7 +285,8 @@ class Router:
 
         if text:
             start = time.monotonic()
-            for stage, handler in (("direct", self.try_direct), ("builtin", self.try_builtin)):
+            stages = (("direct", self.try_direct), ("sensor", self.try_reading), ("builtin", self.try_builtin))
+            for stage, handler in stages:
                 outcome = await handler(text)
                 if outcome is not None:
                     reply, detail = outcome
@@ -281,6 +325,12 @@ async def _explain(home: Home, utterances: list[str]) -> None:
     """Dry run of the direct stage against the live entity list."""
     await home._fetch()
     for text in utterances:
+        query = parse_reading(text, home.areas)
+        if query and (query.area or home.default_area):
+            area = query.area or home.default_area
+            found = {m: [e.entity_id for e in s] for m, s in sensors_for(query, area, home.entities).items()}
+            print(f"{text!r}: read {area} -> {found}")
+            continue
         commands = parse(text)
         resolutions = [resolve(c, home.entities, home.areas, home.default_area) for c in commands or []]
         if not commands or not all(resolutions):

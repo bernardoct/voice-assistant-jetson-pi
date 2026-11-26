@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""MCP server exposing one `web_search` tool backed by Tavily.
+"""MCP server with the assistant's outside-world tools: `web_search` (Tavily)
+and `get_weather` (Home Assistant's weather entity, Open-Meteo for other places).
 
 Home Assistant's Model Context Protocol integration connects to
 http://<jetson>:8765/mcp and offers the tool to the conversation agent.
@@ -16,6 +17,8 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
+from weather import Weather
+
 _LOGGER = logging.getLogger("web_search")
 
 TAVILY_URL = "https://api.tavily.com/search"
@@ -30,8 +33,9 @@ server = MCPServer(
 
 @server.tool()
 async def web_search(query: str) -> str:
-    """Search the web for current events, news, sports, prices, weather in other
-    places, or facts you are not sure about. Returns a short answer and sources.
+    """Search the web for current events, news, sports, prices, or facts you are
+    not sure about. Returns a short answer and sources. Not for weather: use
+    get_weather for that.
     """
     api_key = os.environ.get("TAVILY_API_KEY", "")
     if not api_key:
@@ -72,12 +76,31 @@ async def web_search(query: str) -> str:
     return "\n".join(lines) if len(lines) > 1 else "No results found."
 
 
+_weather = Weather()
+
+
+@server.tool()
+async def get_weather(location: str = "") -> str:
+    """Get the current weather and the forecast for the next days. Use this for
+    every question about weather, temperature, rain or snow, today or later.
+    location: a town such as "Hawthorne, New Jersey". Leave empty for home.
+    """
+    try:
+        result = await _weather.forecast(location)
+    except (httpx.HTTPError, KeyError, ValueError) as err:
+        _LOGGER.warning("Weather lookup failed for %r: %s", location, err)
+        return "The weather service could not be reached."
+    _LOGGER.info("weather %r -> %s", location, result.splitlines()[0])
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     if not os.environ.get("TAVILY_API_KEY"):
         _LOGGER.warning("TAVILY_API_KEY is not set; searches will return an error message")
 

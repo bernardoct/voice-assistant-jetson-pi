@@ -1,0 +1,8 @@
+.venv*/
+.env
+models/
+vendor/
+state/
+__pycache__/
+*.pyc
+*.wav

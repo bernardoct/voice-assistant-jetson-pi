@@ -38,6 +38,7 @@ class Entity:
     aliases: tuple[str, ...] = ()
     available: bool = True
     can_switch: bool = True  # False for e.g. a speaker with no on/off
+    device_class: str | None = None  # "temperature", "humidity", ... for sensors
 
     @property
     def domain(self) -> str:
@@ -50,6 +51,12 @@ class Command:
     target: str  # the spoken target phrase, normalized
     value: int | None = None  # brightness percent for "brightness"
     strict: bool = False  # only exact name matches may satisfy this command
+
+
+@dataclass(frozen=True)
+class ReadingQuery:
+    measures: tuple[str, ...]  # "temperature" and/or "humidity", in the order asked
+    area: str | None  # None: the room the question was asked in
 
 
 @dataclass(frozen=True)
@@ -425,3 +432,87 @@ def resolve(
         tuple(e for e in unique if e.available),
         tuple(e for e in unique if not e.available),
     )
+
+
+# --------------------------------------------------------------------------
+# Room readings: "what's the temperature and humidity in the bedroom"
+# --------------------------------------------------------------------------
+
+_MEASURE_WORDS = {
+    "temperature": {"temperature", "temperatures", "temp", "warm", "hot", "cold", "cool", "chilly", "degrees"},
+    "humidity": {"humidity", "humid", "dry", "damp", "muggy"},
+}
+
+# Words such a question is built from. Whatever is left over must be a room;
+# anything else ("lisbon", "oven", "thermostat") means it is not ours to answer.
+_READING_SCAFFOLD = {
+    "what", "whats", "which", "is", "are", "was", "s", "the", "a", "an", "in", "at", "of", "for",
+    "inside", "it", "its", "how", "and", "also", "plus", "with", "right", "now", "currently", "current",
+    "moment", "tell", "me", "give", "us", "please", "can", "could", "you", "do", "does", "we", "have",
+    "like", "feel", "feels", "there", "about", "level", "levels", "reading", "readings", "check",
+    "my", "our", "i", "would", "to", "know", "hey", "ok", "okay", "many", "much", "percent",
+}  # fmt: skip
+_HERE_WORDS = {"here", "this", "room"}
+
+# Outdoor and forecast questions belong to the weather tool, not a room sensor.
+_NOT_A_ROOM_READING = {
+    "outside", "outdoors", "outdoor", "weather", "forecast", "today", "tonight", "tomorrow",
+    "yesterday", "week", "weekend", "monday", "tuesday", "wednesday", "thursday", "friday",
+    "saturday", "sunday",
+}  # fmt: skip
+_SETTING_START = re.compile(r"^(?:set|change|turn|raise|lower|increase|decrease|make|put|adjust|keep|bring)\b")
+
+
+def parse_reading(utterance: str, areas: list[str]) -> ReadingQuery | None:
+    """Recognize a question about a room's temperature and/or humidity."""
+    text = _LEADING_POLITENESS.sub("", normalize(utterance))
+    words = text.split()
+    if not words or _SETTING_START.match(text) or _NOT_A_ROOM_READING & set(words):
+        return None
+
+    measures = []
+    for word in words:
+        for measure, vocabulary in _MEASURE_WORDS.items():
+            if word in vocabulary and measure not in measures:
+                measures.append(measure)
+    if not measures:
+        return None
+
+    asked_about = set().union(*_MEASURE_WORDS.values())
+    rest = [w for w in words if w not in asked_about and w not in _READING_SCAFFOLD]
+    if not rest or set(rest) <= _HERE_WORDS:
+        return ReadingQuery(tuple(measures), None)
+    area = _find_area(_tokens(" ".join(rest)), areas)
+    return ReadingQuery(tuple(measures), area) if area else None
+
+
+def sensors_for(query: ReadingQuery, area: str, entities: list[Entity]) -> dict[str, list[Entity]]:
+    """The room's sensors for each measure asked about (possibly none)."""
+    return {
+        measure: [
+            e
+            for e in entities
+            if e.domain == "sensor" and e.device_class == measure and e.area == area and e.available
+        ]
+        for measure in query.measures
+    }
+
+
+def describe_reading(area: str, values: dict[str, float | None]) -> str:
+    """One spoken sentence. values maps each measure asked about to its reading,
+    or to None when the room has no working sensor for it."""
+    room = area.lower()
+    temperature, humidity = values.get("temperature"), values.get("humidity")
+    missing = [measure for measure, value in values.items() if value is None]
+
+    if temperature is not None and humidity is not None:
+        said = f"The {room} is {round(temperature)} degrees with {round(humidity)} percent humidity."
+    elif temperature is not None:
+        said = f"The {room} is {round(temperature)} degrees."
+    elif humidity is not None:
+        said = f"The {room} humidity is {round(humidity)} percent."
+    else:
+        return f"There is no {' or '.join(missing)} sensor in the {room}."
+    if missing:
+        said += f" There is no {missing[0]} sensor there."
+    return said

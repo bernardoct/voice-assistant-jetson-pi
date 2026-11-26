@@ -26,7 +26,7 @@ All run as systemd user services (`systemctl --user status 'va-*'`).
 | `va-tts` | Piper `en_US-lessac-medium` over Wyoming | 10200 | CPU |
 | `va-router` | `services/router.py`: deterministic triage in front of the LLM | 8080 (OpenAI API, key required) | CPU |
 | `va-llm` | llama.cpp `llama-server` with Qwen3.5-4B Q4_K_M | 8090 (localhost only) | GPU |
-| `va-websearch` | `services/web_search_mcp.py`: `web_search` tool backed by Tavily | 8765 (`/mcp`) | CPU |
+| `va-websearch` | `services/web_search_mcp.py`: the LLM's outside-world tools, `web_search` (Tavily) and `get_weather` (Home Assistant's weather entity for home, Open-Meteo for named places) | 8765 (`/mcp`) | CPU |
 
 The GPU is reserved for the LLM. Parakeet on CUDA was measured at 123 ms versus
 350 ms on CPU for a 3 s clip, but it costs 2.4-4 GB of the memory the LLM needs.
@@ -44,10 +44,15 @@ For each new utterance the router stops at the first stage that handles it:
    switched through Home Assistant's API and the reply is empty, so nothing is
    spoken (the satellite plays its short end-of-pipeline sound). Anything
    ambiguous is passed on rather than guessed.
+   **Room readings** are answered the same way: "what's the temperature and
+   humidity in the bedroom" reads that room's sensors (those with device class
+   temperature or humidity) and speaks one sentence. With no room named it is
+   the satellite's room; outdoor and forecast questions go to the LLM's
+   weather tool.
 2. **Built-in** (about 0.05 s). Home Assistant's own sentence matcher: media,
    lists, state questions, time. Device actions are silent; answers are spoken.
 3. **LLM** (seconds). Everything else, with Home Assistant's device tools and
-   the `web_search` tool.
+   the `web_search` and `get_weather` tools.
 
 Only entities exposed to Assist are ever matched. "The lights" with no room
 means the satellite device's area in Home Assistant, if it has one.

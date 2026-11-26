@@ -14,7 +14,17 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "services"))
 
-from commands import Command, Entity, parse, parse_percent, resolve  # noqa: E402
+from commands import (  # noqa: E402
+    Command,
+    Entity,
+    ReadingQuery,
+    describe_reading,
+    parse,
+    parse_percent,
+    parse_reading,
+    resolve,
+    sensors_for,
+)
 
 AREAS = ["Living Room", "Office", "Kitchen", "Bedroom"]
 
@@ -239,3 +249,79 @@ def test_parse_percent(text, value):
 
 def test_command_dataclass_defaults():
     assert Command("on", "lamp") == Command("on", "lamp", None, False)
+
+
+# ---- room readings ---------------------------------------------------------
+
+SENSORS = [
+    Entity("sensor.bedroom_t", "Bedroom Temperature", "Bedroom", device_class="temperature"),
+    Entity("sensor.bedroom_h", "Bedroom Humidity", "Bedroom", device_class="humidity"),
+    Entity("sensor.bedroom_co2", "Bedroom CO2", "Bedroom", device_class="carbon_dioxide"),
+    Entity("sensor.office_t", "Office Temperature", "Office", device_class="temperature"),
+    Entity("sensor.office_h", "Office Humidity", "Office", device_class="humidity", available=False),
+]
+
+T, H = "temperature", "humidity"
+
+
+@pytest.mark.parametrize(
+    "utterance, measures, area",
+    [
+        ("What's the temperature in the bedroom?", (T,), "Bedroom"),
+        ("What is the temperature and humidity in the living room?", (T, H), "Living Room"),
+        ("What's the humidity and temperature in the office", (H, T), "Office"),
+        ("How humid is the office?", (H,), "Office"),
+        ("how warm is it in the kitchen", (T,), "Kitchen"),
+        ("is it cold in the bedroom right now", (T,), "Bedroom"),
+        ("tell me the bedroom's temperature", (T,), "Bedroom"),
+        ("Could you tell me how humid it is in the bedroom?", (H,), "Bedroom"),
+        ("bedroom temperature", (T,), "Bedroom"),
+        ("is it humid in the leaving room", (H,), "Living Room"),
+        # No room named: the room the question was asked in.
+        ("What's the temperature?", (T,), None),
+        ("what's the temperature and humidity in here", (T, H), None),
+        ("how warm is this room", (T,), None),
+    ],
+)
+def test_reading_questions(utterance, measures, area):
+    assert parse_reading(utterance, AREAS) == ReadingQuery(measures, area)
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "what's the temperature in Lisbon",
+        "what's the temperature outside",
+        "what will the temperature be tomorrow",
+        "how hot will it be on Friday in the bedroom",
+        "set the temperature in the office to 20",
+        "turn the temperature up in the bedroom",
+        "how hot is the oven",
+        "what temperature should I set the thermostat to",
+        "what's the temperature of the heater",
+        "what's the humidity like on Mars",
+        "turn on the table lamp",
+        "is the table lamp on",
+        "",
+    ],
+)
+def test_not_a_room_reading(utterance):
+    assert parse_reading(utterance, AREAS) is None
+
+
+def test_sensors_for_picks_by_room_and_kind():
+    found = sensors_for(ReadingQuery((T, H), "Bedroom"), "Bedroom", SENSORS)
+    assert {m: [e.entity_id for e in s] for m, s in found.items()} == {T: ["sensor.bedroom_t"], H: ["sensor.bedroom_h"]}
+    # An offline sensor counts as no sensor.
+    found = sensors_for(ReadingQuery((T, H), "Office"), "Office", SENSORS)
+    assert [e.entity_id for e in found[T]] == ["sensor.office_t"] and found[H] == []
+    assert sensors_for(ReadingQuery((T,), "Kitchen"), "Kitchen", SENSORS) == {T: []}
+
+
+def test_describe_reading():
+    assert describe_reading("Bedroom", {T: 18.34, H: 51.38}) == "The bedroom is 18 degrees with 51 percent humidity."
+    assert describe_reading("Living Room", {T: 20.6}) == "The living room is 21 degrees."
+    assert describe_reading("Bedroom", {H: 51.38}) == "The bedroom humidity is 51 percent."
+    assert describe_reading("Office", {T: 21.0, H: None}) == "The office is 21 degrees. There is no humidity sensor there."
+    assert describe_reading("Kitchen", {T: None}) == "There is no temperature sensor in the kitchen."
+    assert describe_reading("Kitchen", {T: None, H: None}) == "There is no temperature or humidity sensor in the kitchen."

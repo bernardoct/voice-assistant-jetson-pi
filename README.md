@@ -26,6 +26,8 @@ All run as systemd user services (`systemctl --user status 'va-*'`).
 | `va-tts` | Piper `en_US-lessac-medium` over Wyoming | 10200 | CPU |
 | `va-router` | `services/router.py`: deterministic triage in front of the LLM | 8080 (OpenAI API, key required) | CPU |
 | `va-llm` | llama.cpp `llama-server` with Qwen3.5-4B Q4_K_M | 8090 (localhost only) | GPU |
+| `va-speaker` | `scripts/keep-speaker-connected.sh`: reconnects the Bluetooth speaker (`BT_SPEAKER_MAC` in `.env`) and keeps it the audio output | - | CPU |
+| `va-watchdog` | `scripts/satellite-watchdog.py`: restarts `va-satellite` if it reports being disconnected from Home Assistant for 3 minutes in a row | - | CPU |
 | `va-websearch` | `services/web_search_mcp.py`: the LLM's outside-world tools, `web_search` (Tavily) and `get_weather` (Home Assistant's weather entity for home, Open-Meteo for named places) | 8765 (`/mcp`) | CPU |
 
 The GPU is reserved for the LLM. Parakeet on CUDA was measured at 123 ms versus
@@ -105,3 +107,11 @@ devices.
 - Memory is tight with everything loaded (under 1 GB free). Do not start other
   GPU services alongside.
 - Ports 10200, 10300, 6053 and 8765 are unauthenticated on the LAN.
+- The satellite's output is the Bluetooth speaker by name (`BT_SPEAKER_MAC`), not
+  PulseAudio's default. If the speaker is not connected within a minute of the
+  satellite starting, it starts on the default output instead; `va-speaker` makes
+  the speaker the default once it connects.
+- `va-satellite` starts through `scripts/run-satellite.sh`, which binds it to the
+  interface that routes to `HA_URL`. Auto-detection can pick the Jetson's USB
+  bridge (`l4tbr0`, 192.168.55.1) at boot; the log then shows
+  `Server started (host=192.168.55.1...)` and Home Assistant never connects.

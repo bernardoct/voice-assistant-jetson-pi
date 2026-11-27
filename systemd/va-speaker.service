@@ -1,0 +1,13 @@
+[Unit]
+Description=Voice assistant: keep the Bluetooth speaker connected
+After=pulseaudio.service
+Wants=pulseaudio.service
+
+[Service]
+EnvironmentFile=%h/voice-assistant-jetson-pi/.env
+ExecStart=%h/voice-assistant-jetson-pi/scripts/keep-speaker-connected.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Voice assistant: restart the satellite if it stays disconnected from Home Assistant
+After=va-satellite.service
+
+[Service]
+WorkingDirectory=%h/voice-assistant-jetson-pi
+ExecStart=%h/voice-assistant-jetson-pi/.venv/bin/python scripts/satellite-watchdog.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

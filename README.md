@@ -80,15 +80,60 @@ is off there because the router does that job. The agent's prompt is kept in
 
 ## Setup
 
+### Before wiping the Jetson
+
+Git does not hold `.env` (keys and tokens) or `state/` (wake words and
+sensitivities). Save both on another computer:
+
 ```sh
-sudo bash scripts/setup-system.sh   # once: Bluetooth audio, audio libs, lingering
-cp .env.example .env                # fill in keys
-bash scripts/install-services.sh    # install, enable and start the units
+# on the Jetson
+(umask 077; tar czf ~/va-backup.tgz -C ~/voice-assistant-jetson-pi .env state)
+# on the other computer
+scp USER@JETSON:va-backup.tgz .
 ```
 
-Not in git: `.env`, `models/`, `vendor/` (the linux-voice-assistant clone),
-`state/` and the three virtualenvs (`.venv` for STT and web search, `.venv-tts`,
-`.venv-satellite`). `va-llm` uses the llama.cpp build in `~/embedding/llama.cpp`.
+The archive contains secrets; do not commit it. Home Assistant keeps its own
+side (integrations, pipeline, exposed entities). It reconnects by itself if the
+Jetson comes back with the same IP address, the same Wi-Fi adapter (its MAC
+address is the satellite's identity) and the same `LLAMA_API_KEY`.
+
+### Clean install
+
+For JetPack 7 (Ubuntu 24.04). Use the same user account setup, network
+connection and IP address as before, then copy the backup back
+(`scp va-backup.tgz USER@JETSON:`) and, on the Jetson:
+
+```sh
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/bernardoct/voice-assistant-jetson-pi.git ~/voice-assistant-jetson-pi
+cd ~/voice-assistant-jetson-pi
+tar xzf ~/va-backup.tgz             # or: cp .env.example .env, chmod 600 .env, fill it in
+
+sudo bash scripts/setup-system.sh   # 1. packages, CUDA, PulseAudio, Bluetooth, groups, no desktop
+sudo reboot
+
+cd ~/voice-assistant-jetson-pi
+bash scripts/install.sh             # 2. Python, satellite, models, llama.cpp, services
+bash scripts/pair-speaker.sh        # 3. with the speaker in pairing mode
+```
+
+`install.sh` downloads about 4 GB and compiles llama.cpp, which is the slow
+part. It can be run again after a failure, or for single steps:
+`bash scripts/install.sh llm`. Versions are pinned at the top of the script and
+in `requirements/`. After editing a `requirements/*.in` file, regenerate its
+`.txt`:
+
+```sh
+uv pip compile --python-version 3.12 --python-platform aarch64-manylinux_2_35 \
+  --no-annotate requirements/services.in -o requirements/services.txt
+```
+
+Not in git: `.env`, `models/`, `state/`, `vendor/` (linux-voice-assistant and
+llama.cpp) and the three virtualenvs: `.venv` (router, speech-to-text, web
+search, watchdog), `.venv-tts` and `.venv-satellite`.
+
+If the satellite does not start, `journalctl --user-unit va-satellite` lists
+the microphones it found; the expected name is in `systemd/va-satellite.service`.
 
 ## Testing
 

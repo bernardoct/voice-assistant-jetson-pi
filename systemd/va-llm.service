@@ -9,7 +9,7 @@ EnvironmentFile=%h/voice-assistant-jetson-pi/.env
 # --load-mode dio keeps the 3 GB model out of the page cache; without it the
 # CUDA allocation fails on this 8 GB board. --reasoning off skips the model's
 # thinking phase, which would add seconds before every spoken reply.
-ExecStart=%h/embedding/llama.cpp/build/bin/llama-server \
+ExecStart=%h/voice-assistant-jetson-pi/vendor/llama.cpp/build/bin/llama-server \
     --model models/Qwen3.5-4B-Q4_K_M.gguf --alias qwen3.5-4b \
     --n-gpu-layers all --load-mode dio --ctx-size 8192 --parallel 1 \
     --reasoning off --host 127.0.0.1 --port 8090

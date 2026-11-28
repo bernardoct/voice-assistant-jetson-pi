@@ -1,0 +1,5 @@
+# Piper text-to-speech (.venv-tts).
+onnxruntime==1.23.2
+piper-tts==1.8.0
+wyoming==1.11.0
+wyoming-piper==2.5.4

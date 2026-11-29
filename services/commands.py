@@ -516,3 +516,75 @@ def describe_reading(area: str, values: dict[str, float | None]) -> str:
     if missing:
         said += f" There is no {missing[0]} sensor there."
     return said
+
+
+# --------------------------------------------------------------------------
+# Shopping list
+# --------------------------------------------------------------------------
+
+# Single products with "and" in their name. Anything not here is split, so add
+# to it when something you buy is wrongly cut in two. Lowercase, with "and"
+# ("&" and "n" are matched too).
+KEEP_TOGETHER = (
+    "half and half",
+    "mac and cheese",
+    "macaroni and cheese",
+    "salt and vinegar",
+    "salt and pepper chips",
+    "sour cream and onion",
+    "sweet and sour",
+    "cookies and cream",
+    "bread and butter pickles",
+    "pork and beans",
+    "ben and jerry",
+    "arm and hammer",
+    "head and shoulders",
+    "m and m",
+)
+
+# These work on the text as transcribed, not on normalize()d text: its commas
+# separate the items, and names keep their accents and apostrophes.
+_LIST_NAME = r"(?:the |my |our )?(?:shopping|grocery|groceries) list"
+_LIST_LEAD = (
+    r"\W*(?:(?:hey|ok|okay|please|kindly|just|now|and|can you|could you|would you|will you|"
+    r"i want you to|i need you to|i would like you to|i['\u2019]d like you to|go ahead and)\W+)*"
+)
+_LIST_TAIL = r"(?:[\s,]+(?:please|thanks|thank you|for me|now|right now))*[\s.!?]*"
+_LIST_ADD = tuple(
+    re.compile(_LIST_LEAD + pattern + _LIST_TAIL, re.IGNORECASE)
+    for pattern in (
+        rf"(?:add|put) (?P<items>.+?),? (?:to|on|onto|in) {_LIST_NAME}",
+        rf"(?:add|put) (?:to|on|onto|in) {_LIST_NAME}[:,]? (?P<items>.+?)",
+    )
+)
+# "add milk to the shopping list and add eggs to the shopping list"
+_LIST_REPEAT = re.compile(
+    rf",? (?:to|on|onto|in) {_LIST_NAME},? (?:and |then |also )*(?:add|put) ", re.IGNORECASE
+)
+_LIST_KEEP = re.compile(
+    r"\b(?:" + "|".join(re.escape(k).replace(r"\ and\ ", r" (?:and|&|n) ") for k in KEEP_TOGETHER) + r")",
+    re.IGNORECASE,
+)
+# A comma between digits is part of a number.
+_LIST_SPLIT = re.compile(r"\s*[,;](?!\d)\s*|\s+(?:and|plus|&)\s+", re.IGNORECASE)
+_LIST_ITEM_LEAD = re.compile(r"^(?:(?:and|plus|also|some|the|a|an)\s+)+", re.IGNORECASE)
+
+
+def parse_list_add(utterance: str) -> list[str] | None:
+    """The items to put on the shopping list, or None if that is not the request."""
+    text = " ".join(utterance.split())
+    match = next((m for m in (p.fullmatch(text) for p in _LIST_ADD) if m), None)
+    if not match:
+        return None
+    spoken = _LIST_REPEAT.sub(", ", match.group("items"))
+    # Hide the spaces of names that must survive the split.
+    spoken = _LIST_KEEP.sub(lambda m: m.group().replace(" ", "\0"), spoken)
+    items = []
+    for part in _LIST_SPLIT.split(spoken):
+        item = _LIST_ITEM_LEAD.sub("", part.replace("\0", " ").strip(" .!?:\"")).strip()
+        if item:
+            items.append(item)
+    # A leftover mention of a list means the sentence was not understood.
+    if not items or any(re.search(r"\blist\b", item, re.IGNORECASE) for item in items):
+        return None
+    return items

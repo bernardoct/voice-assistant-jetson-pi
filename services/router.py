@@ -5,7 +5,9 @@ instead of talking to the LLM directly.
 Each new utterance is triaged in order, stopping at the first stage that
 handles it:
 
-  1. direct   - commands.py parses it and matches the device by name; the
+  1. list     - "add milk, eggs and bread to the shopping list": each item is
+                added separately (Home Assistant would add them as one).
+     direct   - commands.py parses it and matches the device by name; the
                 device is switched through Home Assistant's API and the reply
                 is empty, so nothing is spoken.
      sensor   - a room's temperature and/or humidity, read from its sensors.
@@ -13,7 +15,9 @@ handles it:
                 questions, ...). Successful device actions are also silent.
   3. llm      - everything else is forwarded unchanged to llama-server.
 
-Only entities exposed to Assist in Home Assistant are ever matched.
+Only entities exposed to Assist in Home Assistant are ever matched by name. The
+shopping list is fixed (SHOPPING_LIST); Home Assistant's own sentences can
+already add to it.
 """
 
 from __future__ import annotations
@@ -42,6 +46,7 @@ from commands import (
     Resolution,
     describe_reading,
     parse,
+    parse_list_add,
     parse_reading,
     resolve,
     sensors_for,
@@ -51,6 +56,7 @@ _LOGGER = logging.getLogger("router")
 
 REFRESH_SECONDS = 60
 BUILTIN_AGENT = "conversation.home_assistant"
+SHOPPING_LIST = "todo.shopping_list"
 
 
 class Home:
@@ -145,8 +151,7 @@ class Home:
             await asyncio.sleep(REFRESH_SECONDS)
 
 
-def _names(entities) -> str:
-    names = [e.name for e in entities]
+def _join(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
@@ -160,6 +165,25 @@ class Router:
             timeout=15,
         )
         self.llm = httpx.AsyncClient(base_url=args.llm_url, timeout=None)
+
+    # ---- stage 1: shopping list --------------------------------------------
+
+    async def try_list(self, text: str) -> tuple[str, str] | None:
+        items = parse_list_add(text)
+        if not items:
+            return None
+        added: list[str] = []
+        try:
+            for item in items:  # one at a time, to keep the spoken order
+                await self._call_service("todo", "add_item", [SHOPPING_LIST], item=item)
+                added.append(item)
+        except httpx.HTTPError as err:
+            # Never pass this on: a later stage would add the items again.
+            _LOGGER.warning("Could not add %r to the shopping list: %s", items[len(added)], err)
+            done = f"I added {_join(added)}, but" if added else "Sorry,"
+            return f"{done} I could not confirm adding {_join(items[len(added):])}.", f"added {added} of {items}"
+        # Spoken back, unlike a light: a misheard item is otherwise unnoticed.
+        return f"Added {_join(added)}.", f"added {added}"
 
     # ---- stage 1: direct ---------------------------------------------------
 
@@ -215,7 +239,7 @@ class Router:
         )
         if unavailable:
             verb = "is" if len(unavailable) == 1 else "are"
-            return f"{_names(unavailable)} {verb} unavailable.", detail + f" unavailable {len(unavailable)}"
+            return f"{_join([e.name for e in unavailable])} {verb} unavailable.", detail + f" unavailable {len(unavailable)}"
         return "", detail
 
     # ---- stage 1b: room readings -------------------------------------------
@@ -285,7 +309,12 @@ class Router:
 
         if text:
             start = time.monotonic()
-            stages = (("direct", self.try_direct), ("sensor", self.try_reading), ("builtin", self.try_builtin))
+            stages = (
+                ("list", self.try_list),
+                ("direct", self.try_direct),
+                ("sensor", self.try_reading),
+                ("builtin", self.try_builtin),
+            )
             for stage, handler in stages:
                 outcome = await handler(text)
                 if outcome is not None:
@@ -325,6 +354,10 @@ async def _explain(home: Home, utterances: list[str]) -> None:
     """Dry run of the direct stage against the live entity list."""
     await home._fetch()
     for text in utterances:
+        items = parse_list_add(text)
+        if items:
+            print(f"{text!r}: add to {SHOPPING_LIST} -> {items}")
+            continue
         query = parse_reading(text, home.areas)
         if query and (query.area or home.default_area):
             area = query.area or home.default_area

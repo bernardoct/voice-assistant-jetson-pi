@@ -51,12 +51,19 @@ For each new utterance the router stops at the first stage that handles it:
    temperature or humidity) and speaks one sentence. With no room named it is
    the satellite's room; outdoor and forecast questions go to the LLM's
    weather tool.
+   **Shopping list** additions are handled here too, because Home Assistant
+   adds everything named as a single item. "Add milk, eggs and bread to the
+   shopping list" (or "grocery list") is split at the commas and at "and", and
+   each item is added to `todo.shopping_list` and read back. Products with
+   "and" in their name are kept whole if they are in `KEEP_TOGETHER` in
+   `services/commands.py`. Items run together with no comma or "and" between
+   them in the transcript stay one item.
 2. **Built-in** (about 0.05 s). Home Assistant's own sentence matcher: media,
    lists, state questions, time. Device actions are silent; answers are spoken.
 3. **LLM** (seconds). Everything else, with Home Assistant's device tools and
    the `web_search` and `get_weather` tools.
 
-Only entities exposed to Assist are ever matched. "The lights" with no room
+Only entities exposed to Assist are ever matched by name. "The lights" with no room
 means the satellite device's area in Home Assistant, if it has one.
 
 To see how a phrase would be read, without doing anything:
@@ -93,7 +100,7 @@ Not in git: `.env`, `models/`, `vendor/` (the linux-voice-assistant clone),
 ## Testing
 
 ```sh
-.venv/bin/python -m pytest tests                                    # parser and matcher
+.venv/bin/python -m pytest tests                                    # parser, matcher, shopping list
 .venv/bin/python scripts/ask.py "what is the capital of Australia"  # through Home Assistant
 ```
 

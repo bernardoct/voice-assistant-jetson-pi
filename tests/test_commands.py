@@ -20,6 +20,7 @@ from commands import (  # noqa: E402
     ReadingQuery,
     describe_reading,
     parse,
+    parse_list_add,
     parse_percent,
     parse_reading,
     resolve,
@@ -325,3 +326,52 @@ def test_describe_reading():
     assert describe_reading("Office", {T: 21.0, H: None}) == "The office is 21 degrees. There is no humidity sensor there."
     assert describe_reading("Kitchen", {T: None}) == "There is no temperature sensor in the kitchen."
     assert describe_reading("Kitchen", {T: None, H: None}) == "There is no temperature or humidity sensor in the kitchen."
+
+
+@pytest.mark.parametrize(
+    "utterance, items",
+    [
+        # As transcribed by Parakeet; Home Assistant made this one item.
+        (
+            "Add milk, bananas, vanilla extract and prosciutto to the shopping list.",
+            ["milk", "bananas", "vanilla extract", "prosciutto"],
+        ),
+        ("Add eggs to the shopping list.", ["eggs"]),
+        ("add milk and eggs to my grocery list", ["milk", "eggs"]),
+        ("Put milk, eggs, and bread on the groceries list", ["milk", "eggs", "bread"]),
+        ("Hey, can you please add some milk and a dozen eggs to our shopping list, please?", ["milk", "dozen eggs"]),
+        ("I'd like you to add milk to the shopping list", ["milk"]),
+        ("Add to the shopping list: milk, eggs plus bread.", ["milk", "eggs", "bread"]),
+        ("Add milk to the shopping list and add eggs to the shopping list.", ["milk", "eggs"]),
+        # One product, even with "and" in its name
+        ("Add half and half and eggs to the shopping list", ["half and half", "eggs"]),
+        ("Add milk, mac & cheese and bread to the shopping list", ["milk", "mac & cheese", "bread"]),
+        ("Add Ben and Jerry's and salt and vinegar chips to the shopping list", ["Ben and Jerry's", "salt and vinegar chips"]),
+        ("Add salt and pepper to the shopping list", ["salt", "pepper"]),
+        # Names are kept as transcribed
+        ("Add jalape\u00f1os, 2% milk and M&Ms to the shopping list", ["jalape\u00f1os", "2% milk", "M&Ms"]),
+        ("Add 1,000 napkins and hot sauce to the shopping list", ["1,000 napkins", "hot sauce"]),
+        ("Add candy and sandwiches to the shopping list", ["candy", "sandwiches"]),
+    ],
+)  # fmt: skip
+def test_list_add(utterance, items):
+    assert parse_list_add(utterance) == items
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "What is on the shopping list?",
+        "Did you add milk to the shopping list?",
+        "Don't add milk to the shopping list",
+        "Remove milk from the shopping list",
+        "Add call the dentist to my to-do list",
+        "Add milk to the shopping list and turn off the lamp",
+        "Add milk to my to-do list and eggs to the shopping list",
+        "Add to the shopping list",
+        "Turn off the kitchen lights",
+        "",
+    ],
+)
+def test_not_a_list_add(utterance):
+    assert parse_list_add(utterance) is None

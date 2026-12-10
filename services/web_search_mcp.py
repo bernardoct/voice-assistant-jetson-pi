@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""MCP server with the assistant's outside-world tools: `web_search` (Tavily)
-and `get_weather` (Home Assistant's weather entity, Open-Meteo for other places).
+"""MCP server with the assistant's own tools: `web_search` (Tavily),
+`get_weather` (Home Assistant's weather entity, Open-Meteo for other places)
+and `add_to_shopping_list` (one todo.add_item per item, which Home Assistant's
+own list tool does not do).
 
 Home Assistant's Model Context Protocol integration connects to
-http://<jetson>:8765/mcp and offers the tool to the conversation agent.
+http://<jetson>:8765/mcp and offers the tools to the conversation agent.
 Results are kept short on purpose: the local LLM reads them at a few hundred
 tokens per second, so every extra snippet is audible delay.
 """
@@ -12,11 +14,14 @@ import argparse
 import datetime
 import logging
 import os
+import re
 
 import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
+from commands import split_items
+from shopping_list import add_items, describe
 from weather import Weather
 
 _LOGGER = logging.getLogger("web_search")
@@ -27,7 +32,7 @@ SNIPPET_CHARS = 200
 
 server = MCPServer(
     "web-search",
-    instructions="Search the web for current or factual information.",
+    instructions="Search the web, get the weather, and add to the shopping list.",
 )
 
 
@@ -92,6 +97,33 @@ async def get_weather(location: str = "") -> str:
         return "The weather service could not be reached."
     _LOGGER.info("weather %r -> %s", location, result.splitlines()[0])
     return result
+
+
+def _home_assistant() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        base_url=os.environ.get("HA_URL", ""),
+        headers={"Authorization": f"Bearer {os.environ.get('HA_TOKEN', '')}"},
+        timeout=10,
+    )
+
+
+@server.tool()
+async def add_to_shopping_list(items: list[str]) -> str:
+    """Add things to the shopping list (also called the grocery list). Give
+    each thing as its own string: ["milk", "eggs", "bread"]. Say only what this
+    tool returns: nothing is on the list unless it says it was added.
+    """
+    wanted: list[str] = []
+    for item in items:
+        # A small model sometimes passes the whole spoken list as one string.
+        # Only then is "and" a separator, so a lone "fish and chips" stays whole.
+        wanted += split_items(item, at_and=bool(re.search(r"[,;]", item)))
+    if not wanted:
+        return "Nothing was added: no items were given."
+    async with _home_assistant() as ha:
+        added = await add_items(ha, wanted)
+    _LOGGER.info("shopping list %r -> added %r", items, added)
+    return describe(wanted, added)
 
 
 def main() -> None:

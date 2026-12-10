@@ -343,6 +343,16 @@ def test_describe_reading():
         ("I'd like you to add milk to the shopping list", ["milk"]),
         ("Add to the shopping list: milk, eggs plus bread.", ["milk", "eggs", "bread"]),
         ("Add milk to the shopping list and add eggs to the shopping list.", ["milk", "eggs"]),
+        # "Groceries" as Parakeet spells it; these went to the LLM, which said
+        # "Added ..." without adding anything
+        (
+            "Add to the grocery's list eggs, vanilla ice cream, gouda cheese, and ice scraper.",
+            ["eggs", "vanilla ice cream", "gouda cheese", "ice scraper"],
+        ),
+        ("Add mint to the groceries’ list", ["mint"]),
+        ("Add mint and pistachios to the grocery-list", ["mint", "pistachios"]),
+        ("Add mint to my groceries", ["mint"]),
+        ("Add to groceries: mint, pistachios", ["mint", "pistachios"]),
         # One product, even with "and" in its name
         ("Add half and half and eggs to the shopping list", ["half and half", "eggs"]),
         ("Add milk, mac & cheese and bread to the shopping list", ["milk", "mac & cheese", "bread"]),

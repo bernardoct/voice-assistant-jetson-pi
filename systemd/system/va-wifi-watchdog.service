@@ -1,0 +1,12 @@
+[Unit]
+Description=Voice assistant: reconnect Wi-Fi when NetworkManager gives up on it
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/va-wifi-watchdog
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Voice assistant: advertise llm.local on the LAN
+
+[Service]
+ExecStart=%h/voice-assistant-jetson-pi/scripts/publish-mdns.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -544,7 +544,8 @@ KEEP_TOGETHER = (
 
 # These work on the text as transcribed, not on normalize()d text: its commas
 # separate the items, and names keep their accents and apostrophes.
-_LIST_NAME = r"(?:the |my |our )?(?:shopping|grocery|groceries) list"
+# Speech-to-text writes "groceries" as "grocery's" or "groceries'" too.
+_LIST_NAME = r"(?:the |my |our )?(?:(?:shopping|grocer(?:y|ies)(?:['’]s?)?)[ -]list|groceries)"
 _LIST_LEAD = (
     r"\W*(?:(?:hey|ok|okay|please|kindly|just|now|and|can you|could you|would you|will you|"
     r"i want you to|i need you to|i would like you to|i['\u2019]d like you to|go ahead and)\W+)*"
@@ -567,7 +568,26 @@ _LIST_KEEP = re.compile(
 )
 # A comma between digits is part of a number.
 _LIST_SPLIT = re.compile(r"\s*[,;](?!\d)\s*|\s+(?:and|plus|&)\s+", re.IGNORECASE)
+_LIST_SPLIT_PUNCTUATION = re.compile(r"\s*[,;](?!\d)\s*")
 _LIST_ITEM_LEAD = re.compile(r"^(?:(?:and|plus|also|some|the|a|an)\s+)+", re.IGNORECASE)
+
+
+def split_items(spoken: str, at_and: bool = True) -> list[str]:
+    """"milk, eggs and half and half" -> ["milk", "eggs", "half and half"].
+    With at_and False only commas and semicolons separate items."""
+    # Hide the spaces of names that must survive the split.
+    spoken = _LIST_KEEP.sub(lambda m: m.group().replace(" ", "\0"), spoken)
+    items = []
+    for part in (_LIST_SPLIT if at_and else _LIST_SPLIT_PUNCTUATION).split(spoken):
+        item = _LIST_ITEM_LEAD.sub("", part.replace("\0", " ").strip(" .!?:\"")).strip()
+        if item:
+            items.append(item)
+    return items
+
+
+def join_names(names: list[str]) -> str:
+    """["milk", "eggs", "bread"] -> "milk, eggs and bread", as it is spoken."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def parse_list_add(utterance: str) -> list[str] | None:
@@ -576,14 +596,7 @@ def parse_list_add(utterance: str) -> list[str] | None:
     match = next((m for m in (p.fullmatch(text) for p in _LIST_ADD) if m), None)
     if not match:
         return None
-    spoken = _LIST_REPEAT.sub(", ", match.group("items"))
-    # Hide the spaces of names that must survive the split.
-    spoken = _LIST_KEEP.sub(lambda m: m.group().replace(" ", "\0"), spoken)
-    items = []
-    for part in _LIST_SPLIT.split(spoken):
-        item = _LIST_ITEM_LEAD.sub("", part.replace("\0", " ").strip(" .!?:\"")).strip()
-        if item:
-            items.append(item)
+    items = split_items(_LIST_REPEAT.sub(", ", match.group("items")))
     # A leftover mention of a list means the sentence was not understood.
     if not items or any(re.search(r"\blist\b", item, re.IGNORECASE) for item in items):
         return None

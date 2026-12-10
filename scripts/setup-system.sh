@@ -51,4 +51,9 @@ systemctl restart bluetooth.service
 echo "==> Enabling lingering for ${TARGET_USER}"
 loginctl enable-linger "${TARGET_USER}"
 
+# NetworkManager can give up on Wi-Fi after the router drops, leaving the board
+# offline until a reboot.
+echo "==> Installing the Wi-Fi watchdog"
+bash "$(dirname "$0")/install-wifi-watchdog.sh"
+
 echo "==> Done"

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "assistant": {
+      "command": ".venv/bin/python",
+      "args": ["services/mcp_stdio_bridge.py", "http://127.0.0.1:8765/mcp",
+               "--cache", "state/mcp-tools-assistant.json"]
+    },
+    "home": {
+      "command": ".venv/bin/python",
+      "args": ["services/mcp_stdio_bridge.py", "$HA_URL/api/mcp", "--token-env", "HA_TOKEN",
+               "--cache", "state/mcp-tools-home.json",
+               "--hide", "assist_satellite__HassBroadcast"]
+    }
+  }
+}

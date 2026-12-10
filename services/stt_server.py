@@ -7,6 +7,7 @@ per connection; the transcript goes back as a single event.
 
 import argparse
 import asyncio
+import ctypes
 import logging
 import time
 from functools import partial
@@ -25,6 +26,17 @@ _LOGGER = logging.getLogger("stt")
 SAMPLE_RATE = 16000
 # Anything shorter than this is a mis-trigger, not speech.
 MIN_SAMPLES = SAMPLE_RATE // 5
+
+
+def release_memory() -> None:
+    """Give freed memory back to the system (glibc only; elsewhere a no-op).
+
+    Loading leaves about 470 MB that has been freed but that glibc holds on to.
+    """
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
 
 
 def load_model(name: str, device: str, threads: int):
@@ -91,6 +103,8 @@ class SttHandler(AsyncEventHandler):
                     text,
                 )
             await self.write_event(Transcript(text=text).event())
+            # After the reply, so it adds nothing to the response time.
+            await asyncio.get_running_loop().run_in_executor(None, release_memory)
             return False
 
         return True
@@ -113,6 +127,7 @@ async def main() -> None:
     model = load_model(args.model, args.device, args.threads)
     # First inference is slow (graph warm-up); pay for it before anyone speaks.
     model.recognize(np.zeros(SAMPLE_RATE, dtype=np.float32), sample_rate=SAMPLE_RATE)
+    release_memory()
     _LOGGER.info("Loaded %s on %s in %.1fs", args.model, args.device, time.monotonic() - start)
 
     attribution = Attribution(name="NVIDIA", url="https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2")

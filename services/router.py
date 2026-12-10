@@ -16,8 +16,9 @@ handles it:
   3. llm      - everything else is forwarded unchanged to llama-server.
 
 Only entities exposed to Assist in Home Assistant are ever matched by name. The
-shopping list is fixed (SHOPPING_LIST); Home Assistant's own sentences can
-already add to it.
+shopping list is fixed (SHOPPING_LIST). Additions the list stage does not
+understand reach the LLM, whose add_to_shopping_list tool (web_search_mcp.py)
+adds the same way, through shopping_list.py.
 """
 
 from __future__ import annotations
@@ -45,18 +46,19 @@ from commands import (
     Entity,
     Resolution,
     describe_reading,
+    join_names,
     parse,
     parse_list_add,
     parse_reading,
     resolve,
     sensors_for,
 )
+from shopping_list import SHOPPING_LIST, add_items, describe
 
 _LOGGER = logging.getLogger("router")
 
 REFRESH_SECONDS = 60
 BUILTIN_AGENT = "conversation.home_assistant"
-SHOPPING_LIST = "todo.shopping_list"
 
 
 class Home:
@@ -151,10 +153,6 @@ class Home:
             await asyncio.sleep(REFRESH_SECONDS)
 
 
-def _join(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-
-
 class Router:
     def __init__(self, args: argparse.Namespace) -> None:
         self.api_key = os.environ["LLAMA_API_KEY"]
@@ -172,18 +170,10 @@ class Router:
         items = parse_list_add(text)
         if not items:
             return None
-        added: list[str] = []
-        try:
-            for item in items:  # one at a time, to keep the spoken order
-                await self._call_service("todo", "add_item", [SHOPPING_LIST], item=item)
-                added.append(item)
-        except httpx.HTTPError as err:
-            # Never pass this on: a later stage would add the items again.
-            _LOGGER.warning("Could not add %r to the shopping list: %s", items[len(added)], err)
-            done = f"I added {_join(added)}, but" if added else "Sorry,"
-            return f"{done} I could not confirm adding {_join(items[len(added):])}.", f"added {added} of {items}"
-        # Spoken back, unlike a light: a misheard item is otherwise unnoticed.
-        return f"Added {_join(added)}.", f"added {added}"
+        added = await add_items(self.ha, items)
+        # Answered even after a failure: a later stage would add the items again.
+        detail = f"added {added}" if added == items else f"added {added} of {items}"
+        return describe(items, added), detail
 
     # ---- stage 1: direct ---------------------------------------------------
 
@@ -239,7 +229,7 @@ class Router:
         )
         if unavailable:
             verb = "is" if len(unavailable) == 1 else "are"
-            return f"{_join([e.name for e in unavailable])} {verb} unavailable.", detail + f" unavailable {len(unavailable)}"
+            return f"{join_names([e.name for e in unavailable])} {verb} unavailable.", detail + f" unavailable {len(unavailable)}"
         return "", detail
 
     # ---- stage 1b: room readings -------------------------------------------

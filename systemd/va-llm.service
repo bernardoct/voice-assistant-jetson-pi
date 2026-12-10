@@ -5,14 +5,30 @@ After=network-online.target
 [Service]
 WorkingDirectory=%h/voice-assistant-jetson-pi
 EnvironmentFile=%h/voice-assistant-jetson-pi/.env
-# Reached only through va-router, hence localhost.
+# Home Assistant goes through va-router. The LAN can also reach this port, for
+# the chat page; LLAMA_API_KEY (from .env, read by llama-server itself) is
+# required. https://llm.local adds the key for LAN clients (nginx-llm.conf).
+# Do not expose either to the internet.
+# --mcp-servers-config gives the chat page the voice assistant's tools: web
+# search, weather and shopping list (va-websearch) and Home Assistant's device
+# tools (its MCP server), through services/mcp_stdio_bridge.py. llama-server
+# runs them; API callers such as Home Assistant only get the tools they send.
+# With MCP on, llama-server accepts browser requests from its own origin only,
+# so --cors-origins names the one nginx serves. --ui-config-file sets the chat
+# page's default system message.
 # --load-mode dio keeps the 3 GB model out of the page cache; without it the
 # CUDA allocation fails on this 8 GB board. --reasoning off skips the model's
 # thinking phase, which would add seconds before every spoken reply.
+# --cache-ram 0 turns off the cache of earlier prompts, which may otherwise
+# grow to 8 GB, more than this board has. --ctx-checkpoints 4 limits the
+# snapshots kept within one conversation (default 32, roughly 50 MB each here).
+# Not 0: voice replies may need them to avoid reprocessing the whole prompt.
 ExecStart=%h/embedding/llama.cpp/build/bin/llama-server \
     --model models/Qwen3.5-4B-Q4_K_M.gguf --alias qwen3.5-4b \
     --n-gpu-layers all --load-mode dio --ctx-size 8192 --parallel 1 \
-    --reasoning off --host 127.0.0.1 --port 8090
+    --reasoning off --cache-ram 0 --ctx-checkpoints 4 --host 0.0.0.0 --port 8090 \
+    --mcp-servers-config config/llm-mcp.json --cors-origins https://llm.local \
+    --ui-config-file config/llm-chat-ui.json
 Restart=on-failure
 RestartSec=5
 
